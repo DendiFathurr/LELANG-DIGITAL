@@ -8,8 +8,9 @@ contract LelangSealedBid {
     }
 
     address public seller;
-    uint256 public biddingEnd;
-    uint256 public revealEnd;
+    uint256 public auctionEndTime; // End of bidding phase
+    uint256 public revealEndTime;  // End of reveal phase
+    uint256 public minBid;         // Minimum bid required
     bool public ended;
 
     address public highestBidder;
@@ -18,46 +19,49 @@ contract LelangSealedBid {
     mapping(address => Bid) private bids;
     mapping(address => uint256) private pendingReturns;
 
-    enum AuctionState { Bidding, Revealing, Ended }
-
+    event BidSubmitted(address indexed bidder, bytes32 blindedBid, uint256 deposit);
+    event BidRevealed(address indexed bidder, uint256 value, bool isHighest);
     event AuctionEnded(address winner, uint256 highestBid);
 
     modifier onlyBefore(uint256 _time) {
-        require(block.timestamp < _time, "Terlalu lambat!");
+        require(block.timestamp < _time, "Waktu fase telah berakhir!");
         _;
     }
 
     modifier onlyAfter(uint256 _time) {
-        require(block.timestamp > _time, "Terlalu cepat!");
+        require(block.timestamp > _time, "Fase belum dimulai!");
         _;
     }
 
-    constructor(uint256 _biddingTime, uint256 _revealTime) {
-        seller = msg.sender;
-        biddingEnd = block.timestamp + _biddingTime;
-        revealEnd = biddingEnd + _revealTime;
+    constructor(uint256 _biddingDuration, uint256 _revealDuration, uint256 _minBid, address _seller) {
+        seller = _seller;
+        auctionEndTime = block.timestamp + _biddingDuration;
+        revealEndTime = auctionEndTime + _revealDuration;
+        minBid = _minBid;
+        ended = false;
     }
 
-    function getAuctionState() public view returns (AuctionState) {
-        if (block.timestamp < biddingEnd) return AuctionState.Bidding;
-        if (block.timestamp < revealEnd) return AuctionState.Revealing;
-        return AuctionState.Ended;
-    }
-
-    function bid(bytes32 _blindedBid) external payable onlyBefore(biddingEnd) {
-        require(bids[msg.sender].blindedBid == 0, "Anda sudah mengajukan bid!");
+    function submitBid(bytes32 _blindedBid) external payable onlyBefore(auctionEndTime) {
+        require(msg.sender != seller, "Error: Pemilik lelang/Admin tidak diperbolehkan ikut menawar lelang sendiri!");
+        require(msg.value >= minBid, "Nominal deposit kurang dari batas minimum!");
+        require(bids[msg.sender].blindedBid == 0, "Anda sudah mengajukan penawaran!");
+        
         bids[msg.sender] = Bid({
             blindedBid: _blindedBid,
             deposit: msg.value
         });
+        
+        emit BidSubmitted(msg.sender, _blindedBid, msg.value);
     }
 
-    function reveal(uint256 _value, string memory _secret) external onlyAfter(biddingEnd) onlyBefore(revealEnd) {
+    function verify(uint256 _value, string memory _secret) external onlyAfter(auctionEndTime) onlyBefore(revealEndTime) {
         Bid storage userBid = bids[msg.sender];
-        require(userBid.blindedBid != 0, "Anda tidak memiliki bid untuk dibuka!");
-        require(userBid.blindedBid == keccak256(abi.encodePacked(_value, _secret)), "Hash bid tidak cocok!");
+        require(userBid.blindedBid != 0, "Anda tidak memiliki penawaran untuk dibuka!");
+        require(userBid.blindedBid == keccak256(abi.encodePacked(_value, _secret)), "Hash penawaran tidak cocok!");
 
         uint256 refund = userBid.deposit;
+        bool isHighest = false;
+        
         if (userBid.deposit >= _value) {
             if (_value > highestBid) {
                 if (highestBidder != address(0)) {
@@ -66,13 +70,16 @@ contract LelangSealedBid {
                 highestBid = _value;
                 highestBidder = msg.sender;
                 refund -= _value;
+                isHighest = true;
             }
         }
         
-        userBid.blindedBid = 0;
+        userBid.blindedBid = 0; // Clear blinded bid to prevent double reveal
         if (refund > 0) {
             payable(msg.sender).transfer(refund);
         }
+        
+        emit BidRevealed(msg.sender, _value, isHighest);
     }
 
     function withdraw() external {
@@ -83,10 +90,20 @@ contract LelangSealedBid {
         }
     }
 
-    function auctionEnd() external onlyAfter(revealEnd) {
+    function endAuction() external onlyAfter(revealEndTime) {
         require(!ended, "Fungsi end lelang sudah pernah dijalankan!");
         ended = true;
+        
         emit AuctionEnded(highestBidder, highestBid);
-        payable(seller).transfer(highestBid);
+        
+        if (highestBid > 0) {
+            payable(seller).transfer(highestBid);
+        }
+    }
+    
+    // Helper function to check bid status
+    function getBidDetails(address _bidder) external view returns (bytes32 blindedBid, uint256 deposit) {
+        Bid memory userBid = bids[_bidder];
+        return (userBid.blindedBid, userBid.deposit);
     }
 }

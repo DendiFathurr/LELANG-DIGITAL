@@ -1,0 +1,16 @@
+{
+  "name": "sealed-bid-smartcontract",
+  "version": "1.0.0",
+  "description": "Smart Contract testing and deployment setup for sealed-bid auction using Hardhat",
+  "main": "index.js",
+  "scripts": {
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "deploy": "hardhat run scripts/deploy.js"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^5.0.0",
+    "hardhat": "^2.22.1"
+  }
+}

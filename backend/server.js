@@ -11,7 +11,24 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 const JWT_SECRET = process.env.JWT_SECRET || 'aether-secret-key-12345';
 
-app.use(cors());
+const allowedOrigins = [
+  'http://localhost:5173',
+  'http://localhost:5174',
+  // Siapkan untuk URL produksi nanti:
+  // 'https://admin.aetherauction.com',
+  // 'https://aetherauction.com'
+];
+
+app.use(cors({
+  origin: function (origin, callback) {
+    if (!origin || allowedOrigins.indexOf(origin) !== -1) {
+      callback(null, true);
+    } else {
+      callback(new Error('Blocked by CORS'));
+    }
+  },
+  credentials: true
+}));
 app.use(express.json());
 
 // Seeding function for assets
@@ -173,6 +190,61 @@ app.get('/api/assets', async (req, res) => {
   } catch (error) {
     console.error('Get assets error:', error);
     res.status(500).json({ error: 'Gagal mengambil data aset lelang' });
+  }
+});
+
+// Middleware to verify JWT token (Production-Ready Authentication)
+function authenticateToken(req, res, next) {
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.split(' ')[1];
+  
+  if (!token) {
+    return res.status(401).json({ error: 'Akses ditolak: Token autentikasi tidak ditemukan' });
+  }
+
+  jwt.verify(token, JWT_SECRET, (err, decoded) => {
+    if (err) {
+      return res.status(403).json({ error: 'Akses ditolak: Token kedaluwarsa atau tidak valid' });
+    }
+    req.userNim = decoded.nim;
+    next();
+  });
+}
+
+app.post('/api/assets', authenticateToken, async (req, res) => {
+  try {
+    const { id, name, description, image, type, standard, biddingEnd, revealEnd, contractAddress } = req.body;
+    if (!id || !name || !biddingEnd || !revealEnd) {
+      return res.status(400).json({ error: 'ID, nama, biddingEnd, dan revealEnd wajib diisi' });
+    }
+
+    const existingAsset = await Asset.findByPk(id);
+    if (existingAsset) {
+      return res.status(400).json({ error: 'ID aset sudah terdaftar' });
+    }
+
+    const asset = await Asset.create({
+      id,
+      name,
+      description: description || '',
+      image: image || 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=800',
+      views: '0',
+      type: type || 'General',
+      standard: standard || 'ERC-721',
+      currentBid: 0.00,
+      contractAddress: contractAddress || null,
+      biddingEnd: new Date(biddingEnd),
+      revealEnd: new Date(revealEnd),
+      ended: false
+    });
+
+    res.status(201).json({
+      message: 'Aset lelang baru berhasil dibuat',
+      asset
+    });
+  } catch (error) {
+    console.error('Create asset error:', error);
+    res.status(500).json({ error: 'Gagal membuat aset lelang baru' });
   }
 });
 
